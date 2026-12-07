@@ -5,10 +5,25 @@
 #   One-liner (Konsole in Desktop Mode):     curl -fsSL https://raw.githubusercontent.com/Saturn-Prime/digital-rain/main/steam/install-steamos.sh | sh
 #
 # Then: Settings > Customization > Screensaver > digital-rain  (restart Steam if it isn't listed).
-# Uninstall: rm -rf ~/.steam/root/config/uioverrides/screensavers/digital-rain
+# Uninstall: rm -rf ~/.steam/root/config/uioverrides/screensavers/digital-rain   (path is printed on install)
 set -e
 RAW="https://raw.githubusercontent.com/Saturn-Prime/digital-rain/main"
-dest="$HOME/.steam/root/config/uioverrides/screensavers/digital-rain"
+
+# Steam's data folder: native (SteamOS, distro packages), then Flatpak, then Snap. Override with STEAM_DIR=...
+steam="${STEAM_DIR:-}"
+if [ -z "$steam" ]; then
+  for d in "$HOME/.steam/root" "$HOME/.local/share/Steam" "$HOME/.steam/steam" \
+           "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam" \
+           "$HOME/snap/steam/common/.local/share/Steam"; do
+    if [ -d "$d/config" ]; then steam="$d"; break; fi
+  done
+fi
+if [ -z "$steam" ] || [ ! -d "$steam" ]; then
+  echo "Steam folder not found. Start Steam once, or run with STEAM_DIR=/path/to/Steam" >&2
+  exit 1
+fi
+
+dest="$steam/config/uioverrides/screensavers/digital-rain"
 here="$(cd "$(dirname "$0")" 2>/dev/null && pwd || pwd)"
 mkdir -p "$dest"
 

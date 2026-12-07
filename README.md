@@ -41,7 +41,7 @@ Requires a Steam client with custom screensaver support (October 2026 or newer).
    ```sh
    curl -fsSL https://raw.githubusercontent.com/Saturn-Prime/digital-rain/main/steam/install-steamos.sh | sh
    ```
-   Or download **`digital-rain-steam.zip`**, extract it, and run `sh install-steamos.sh` inside the extracted folder. No `sudo` needed; it installs to `~/.steam/root/config/uioverrides/screensavers/digital-rain`.
+   Or download **`digital-rain-steam.zip`**, extract it, and run `sh install-steamos.sh` inside the extracted folder. No `sudo` needed; it installs to `~/.steam/root/config/uioverrides/screensavers/digital-rain`. The same script works for Big Picture on desktop Linux, including Flatpak and Snap Steam (set `STEAM_DIR=/path/to/Steam` if it can't find your install).
 3. Return to Game Mode → **Settings → Customization → Screensaver → digital-rain**. If it isn't listed, restart Steam (or reboot).
 
 Uninstall: `rm -rf ~/.steam/root/config/uioverrides/screensavers/digital-rain`
@@ -96,11 +96,12 @@ The `.scr` embeds the page and the WebView2 SDK DLLs as resources, so it's a sin
 ## Layout
 
 ```
-web/index.html          the renderer (single file, WebGL2)
-windows/DigitalRain.cs  screensaver host: one WebView2 window per monitor
-windows/build.ps1       builds dist/
-steam/settings.js       Steam-mode defaults
-steam/install-steam.*   Steam installers (SteamOS/Linux and Windows)
+web/index.html                      the renderer (single file, WebGL2)
+windows/DigitalRain.cs              screensaver host: one WebView2 window per monitor
+windows/build.ps1                   builds dist/
+steam/settings.js                   Steam-mode defaults
+steam/install-steamos.sh            Steam installer, SteamOS / Linux
+steam/install-steam-bigpicture.ps1  Steam installer, Windows
 ```
 
 ## License
