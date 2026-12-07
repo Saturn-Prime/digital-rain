@@ -1,8 +1,8 @@
 #!/bin/sh
 # Digital Rain - install as a Steam screensaver (SteamOS Game Mode, or Big Picture on Linux). No sudo needed.
 #
-#   From the release zip / a git checkout:   sh install-steam.sh
-#   One-liner (Konsole in Desktop Mode):     curl -fsSL https://raw.githubusercontent.com/Saturn-Prime/digital-rain/main/steam/install-steam.sh | sh
+#   From the release zip / a git checkout:   sh install-steamos.sh
+#   One-liner (Konsole in Desktop Mode):     curl -fsSL https://raw.githubusercontent.com/Saturn-Prime/digital-rain/main/steam/install-steamos.sh | sh
 #
 # Then: Settings > Customization > Screensaver > digital-rain  (restart Steam if it isn't listed).
 # Uninstall: rm -rf ~/.steam/root/config/uioverrides/screensavers/digital-rain

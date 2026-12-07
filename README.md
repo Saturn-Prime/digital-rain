@@ -39,9 +39,9 @@ Requires a Steam client with custom screensaver support (October 2026 or newer).
 1. Switch to **Desktop Mode** and open **Konsole**.
 2. Run:
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/Saturn-Prime/digital-rain/main/steam/install-steam.sh | sh
+   curl -fsSL https://raw.githubusercontent.com/Saturn-Prime/digital-rain/main/steam/install-steamos.sh | sh
    ```
-   Or download **`digital-rain-steam.zip`**, extract it, and run `sh install-steam.sh` inside the extracted folder. No `sudo` needed; it installs to `~/.steam/root/config/uioverrides/screensavers/digital-rain`.
+   Or download **`digital-rain-steam.zip`**, extract it, and run `sh install-steamos.sh` inside the extracted folder. No `sudo` needed; it installs to `~/.steam/root/config/uioverrides/screensavers/digital-rain`.
 3. Return to Game Mode → **Settings → Customization → Screensaver → digital-rain**. If it isn't listed, restart Steam (or reboot).
 
 Uninstall: `rm -rf ~/.steam/root/config/uioverrides/screensavers/digital-rain`
