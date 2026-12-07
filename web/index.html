@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Digital Rain</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+  body.idle{cursor:none}
+  #hint{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);
+    color:#5f9;font:13px/1.4 Consolas,"Courier New",monospace;opacity:0;transition:opacity .8s;
+    pointer-events:none;text-shadow:0 0 6px #0f4;background:rgba(0,0,0,.7);padding:6px 14px;
+    border:1px solid #0a3;white-space:nowrap}
+  #hint.show{opacity:1}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<!-- optional overrides: settings.js may set window.RAIN_CFG / window.RAIN_MODE (absent on the web: harmless 404) -->
+<script src="settings.js" onerror="this.remove()"></script>
+<div id="hint">F / double-click: fullscreen &middot; Space: pause &middot; + / &minus;: speed &middot; B: glow</div>
+<script>
+(() => {
+'use strict';
+
+// ---------- config (URL query or #hash: ?size=24&speed=1&bloom=1&density=1&fps=0) ----------
+const Q = new URLSearchParams(location.search.slice(1) + '&' + location.hash.slice(1));
+// window.RAIN_CFG (e.g. from settings.js beside a Steam screensaver) supplies defaults; the URL still wins.
+const DEF = (typeof window.RAIN_CFG === 'object' && window.RAIN_CFG) || {};
+const num = (k, d, lo, hi) => { const q = parseFloat(Q.get(k)), c = parseFloat(DEF[k]); const v = isFinite(q) ? q : c; return isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+const CFG = {
+  size:    num('size', 22, 8, 120),     // glyph row height, CSS px
+  speed:   num('speed', 1, 0.1, 5),     // rain speed multiplier
+  bloom:   num('bloom', 1, 0, 3),       // glow strength
+  density: num('density', 1, 0.2, 3),   // how busy the columns are
+  fps:     num('fps', 0, 0, 240),       // 0 = display refresh rate
+};
+const STEAM   = window.RAIN_MODE === 'steam';   // Steam Deck / Big Picture screensaver: Steam dismisses it
+const SAVER   = Q.has('saver') || STEAM;   // set by the .scr host: hide cursor, exit on input
+const PREVIEW = Q.has('preview');
+
+// ---------- glyph set: mirrored half-width katakana + numerals + a few symbols ----------
+const KANA  = 'ｦｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ';
+const OTHER = '0123456789Z:."=*+-<>¦|';
+const GLYPHS = [...KANA].map(c => ({ c, mirror: true }))
+  .concat([...OTHER].map(c => ({ c, mirror: false })));
+const NG = GLYPHS.length;
+
+// ---------- WebGL2 ----------
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false,
+  powerPreference: 'high-performance', preserveDrawingBuffer: false });
+if (!gl) {
+  document.body.innerHTML = '<p style="color:#3f6;font:16px monospace;padding:2em">This needs WebGL2.</p>';
+  return;
+}
+cv.addEventListener('webglcontextlost', e => { e.preventDefault(); setTimeout(() => location.reload(), 500); });
+
+// glyph atlas (white on black, R8, mipmapped)
+const AW = 96, AH = 128, AC = 8, AR = Math.ceil(NG / AC);
+const atlasCanvas = document.createElement('canvas');
+atlasCanvas.width = AW * AC; atlasCanvas.height = AH * AR;
+{
+  const x = atlasCanvas.getContext('2d');
+  x.fillStyle = '#000'; x.fillRect(0, 0, atlasCanvas.width, atlasCanvas.height);
+  x.fillStyle = '#fff'; x.strokeStyle = '#fff'; x.lineWidth = AH * 0.035; x.lineJoin = 'round'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.font = `${Math.round(AH * 0.80)}px "MS Gothic","Yu Gothic UI","Yu Gothic","Meiryo","Hiragino Kaku Gothic ProN","Noto Sans JP","Noto Sans CJK JP","Osaka",monospace`;
+  GLYPHS.forEach((g, i) => {
+    const cx = (i % AC + 0.5) * AW, cy = (Math.floor(i / AC) + 0.5) * AH;
+    const w = x.measureText(g.c).width || 1;
+    const sx = Math.min(1, (AW * 0.84) / w);
+    x.save(); x.translate(cx, cy); x.scale(g.mirror ? -sx : sx, 1); x.fillText(g.c, 0, AH * 0.03); x.strokeText(g.c, 0, AH * 0.03); x.restore();
+  });
+}
+const atlasTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, atlasCanvas.width, atlasCanvas.height, 0, gl.RED, gl.UNSIGNED_BYTE, atlasCanvas);
+gl.generateMipmap(gl.TEXTURE_2D);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+const VS = `#version 300 es
+const vec2 P[3] = vec2[3](vec2(-1.,-1.), vec2(3.,-1.), vec2(-1.,3.));
+out vec2 vUv;
+void main(){ vec2 p = P[gl_VertexID]; vUv = p*.5+.5; gl_Position = vec4(p,0.,1.); }`;
+
+const FS_SCENE = `#version 300 es
+precision highp float;
+uniform sampler2D uState, uAtlas;
+uniform vec2 uRes, uCell, uGrid, uAGrid;
+in vec2 vUv; out vec4 o;
+void main(){
+  vec2 p  = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  vec2 cp = p / uCell;
+  vec2 dx = dFdx(cp) / uAGrid, dy = dFdy(cp) / uAGrid;   // continuous grads -> no mip seams at cell edges
+  vec2 cell = floor(cp), l = cp - cell;
+  vec4 s = texelFetch(uState, ivec2(min(cell, uGrid - 1.)), 0);
+  float b = s.g, w = s.b;
+  float gi = floor(s.r * 255. + .5);
+  vec2 ag = vec2(mod(gi, uAGrid.x), floor(gi / uAGrid.x));
+  float a = textureGrad(uAtlas, (ag + l) / uAGrid, dx, dy).r;
+  // trail: deep green -> phosphor green, brightness falls off non-linearly
+  vec3 trail = mix(vec3(0.00, 0.20, 0.05), vec3(0.36, 1.00, 0.48), b) * (0.12 + 0.88 * b);
+  vec3 head  = vec3(0.86, 1.00, 0.90) * 1.2;
+  vec3 c = mix(trail, head, w) * a;
+  o = vec4(c, 1.);
+}`;
+
+const FS_COPY = `#version 300 es
+precision mediump float;
+uniform sampler2D uTex; in vec2 vUv; out vec4 o;
+void main(){ o = vec4(texture(uTex, vUv).rgb, 1.); }`;
+
+const FS_BLUR = `#version 300 es
+precision mediump float;
+uniform sampler2D uTex; uniform vec2 uDir; in vec2 vUv; out vec4 o;
+void main(){
+  vec3 c = texture(uTex, vUv).rgb * .227027;
+  c += (texture(uTex, vUv + uDir*1.384615).rgb + texture(uTex, vUv - uDir*1.384615).rgb) * .316216;
+  c += (texture(uTex, vUv + uDir*3.230769).rgb + texture(uTex, vUv - uDir*3.230769).rgb) * .070270;
+  o = vec4(c, 1.);
+}`;
+
+const FS_COMPOSITE = `#version 300 es
+precision mediump float;
+uniform sampler2D uScene, uB1, uB2, uB3; uniform float uBloom;
+in vec2 vUv; out vec4 o;
+void main(){
+  vec3 c = texture(uScene, vUv).rgb;
+  vec3 g = texture(uB1, vUv).rgb * 1.0 + texture(uB2, vUv).rgb * 0.85 + texture(uB3, vUv).rgb * 0.7;
+  c += g * uBloom * 1.0;
+  o = vec4(min(c, vec3(1.)), 1.);
+}`;
+
+function program(fs) {
+  const mk = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  const p = gl.createProgram();
+  gl.attachShader(p, mk(gl.VERTEX_SHADER, VS)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name; u[nm] = gl.getUniformLocation(p, nm); }
+  return { p, u };
+}
+const P_SCENE = program(FS_SCENE), P_COPY = program(FS_COPY), P_BLUR = program(FS_BLUR), P_COMP = program(FS_COMPOSITE);
+gl.bindVertexArray(gl.createVertexArray());
+
+function target(w, h) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const f = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  return { t, f, w, h };
+}
+const free = tg => { if (tg) { gl.deleteTexture(tg.t); gl.deleteFramebuffer(tg.f); } };
+
+const stateTex = gl.createTexture();
+
+// ---------- simulation ----------
+// Glyphs sit still on a fixed grid. A "drop" is a bright cursor stepping down one cell at a
+// time, stamping a fresh glyph where it lands and leaving a fading green wake. Lit glyphs
+// occasionally mutate in place. Several drops per column at independent speeds.
+let W = 0, H = 0, cellW = 0, cellH = 0, cols = 0, rows = 0;
+let glyph, flick, bright, white, state, drops;
+let scene, levels = [];
+const ND = 3;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const randGlyph = () => (Math.random() * NG) | 0;
+
+function newDrop(d, initial) {
+  d.speed = rnd(7, 17);                                      // cells / second
+  d.len   = Math.round(6 + Math.pow(Math.random(), 1.6) * Math.max(12, rows * 0.9));
+  d.y     = initial ? rnd(-rows * 1.5, rows) : -rnd(0, rows * 1.4) / CFG.density - 1;
+  d.last  = Math.floor(d.y);
+}
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const nw = Math.max(1, Math.floor(cv.clientWidth * dpr)), nh = Math.max(1, Math.floor(cv.clientHeight * dpr));
+  if (nw === W && nh === H && cols) return;
+  W = cv.width = nw; H = cv.height = nh;
+  cellH = Math.max(6, Math.round(CFG.size * dpr * (PREVIEW ? 0.35 : 1)));
+  cellW = Math.max(4, Math.round(cellH * 0.68));
+  cols = Math.ceil(W / cellW); rows = Math.ceil(H / cellH);
+  const n = cols * rows;
+  glyph = new Uint8Array(n); flick = new Float32Array(n);
+  bright = new Float32Array(n); white = new Float32Array(n); state = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) { glyph[i] = randGlyph(); flick[i] = rnd(0.8, 1); }
+  drops = [];
+  for (let c = 0; c < cols; c++) {
+    const col = [];
+    for (let k = 0; k < ND; k++) { const d = {}; newDrop(d, true); col.push(d); }
+    drops.push(col);
+  }
+  gl.bindTexture(gl.TEXTURE_2D, stateTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  free(scene); levels.forEach(l => { free(l.a); free(l.b); });
+  scene = target(W, H);
+  levels = [];
+  for (let i = 1; i <= 3; i++) {
+    const w = Math.max(1, W >> i), h = Math.max(1, H >> i);
+    levels.push({ a: target(w, h), b: target(w, h), w, h });
+  }
+}
+
+function update(dt) {
+  const n = cols * rows, sp = CFG.speed;
+  bright.fill(0); white.fill(0);
+  for (let c = 0; c < cols; c++) {
+    const col = drops[c];
+    for (let k = 0; k < ND; k++) {
+      const d = col[k];
+      d.y += d.speed * sp * dt;
+      const h = Math.floor(d.y);
+      while (d.last < h) {                                   // head steps a whole cell: stamp a new glyph
+        d.last++;
+        if (d.last >= 0 && d.last < rows) { const i = d.last * cols + c; glyph[i] = randGlyph(); flick[i] = rnd(0.78, 1); }
+      }
+      if (h - d.len > rows) { newDrop(d, false); continue; }
+      const L = d.len;
+      for (let j = 0; j <= L; j++) {
+        const r = h - j;
+        if (r < 0) break;
+        if (r >= rows) continue;
+        const i = r * cols + c;
+        const b = j === 0 ? 1 : Math.pow(1 - j / (L + 1), 0.95) * 0.9;
+        if (b > bright[i]) bright[i] = b;
+        const w = j === 0 ? 1 : j === 1 ? 0.28 : j === 2 ? 0.08 : 0;
+        if (w > white[i]) white[i] = w;
+      }
+    }
+  }
+  const pm = Math.min(1, dt * 1.6);                          // lit glyphs mutate ~1.6x per second
+  for (let i = 0; i < n; i++) {
+    const b = bright[i];
+    if (b > 0 && Math.random() < pm) { glyph[i] = randGlyph(); flick[i] = rnd(0.78, 1); }
+    const o = i * 4;
+    state[o] = glyph[i];
+    state[o + 1] = Math.min(255, b * flick[i] * 255) | 0;
+    state[o + 2] = (white[i] * 255) | 0;
+  }
+}
+
+function pass(prog, tg, w, h) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, tg ? tg.f : null);
+  gl.viewport(0, 0, w, h);
+  gl.useProgram(prog.p);
+}
+function tex(unit, t, loc) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(loc, unit); }
+
+function draw() {
+  gl.bindTexture(gl.TEXTURE_2D, stateTex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, state);
+
+  pass(P_SCENE, scene, W, H);
+  tex(0, stateTex, P_SCENE.u.uState); tex(1, atlasTex, P_SCENE.u.uAtlas);
+  gl.uniform2f(P_SCENE.u.uRes, W, H); gl.uniform2f(P_SCENE.u.uCell, cellW, cellH);
+  gl.uniform2f(P_SCENE.u.uGrid, cols, rows); gl.uniform2f(P_SCENE.u.uAGrid, AC, AR);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  let src = scene.t;
+  if (CFG.bloom > 0) for (const L of levels) {
+    pass(P_COPY, L.a, L.w, L.h); tex(0, src, P_COPY.u.uTex); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    pass(P_BLUR, L.b, L.w, L.h); tex(0, L.a.t, P_BLUR.u.uTex); gl.uniform2f(P_BLUR.u.uDir, 1 / L.w, 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    pass(P_BLUR, L.a, L.w, L.h); tex(0, L.b.t, P_BLUR.u.uTex); gl.uniform2f(P_BLUR.u.uDir, 0, 1 / L.h); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    src = L.a.t;
+  }
+
+  pass(P_COMP, null, W, H);
+  tex(0, scene.t, P_COMP.u.uScene);
+  tex(1, levels[0].a.t, P_COMP.u.uB1); tex(2, levels[1].a.t, P_COMP.u.uB2); tex(3, levels[2].a.t, P_COMP.u.uB3);
+  gl.uniform1f(P_COMP.u.uBloom, CFG.bloom);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+let last = 0, lastDraw = 0, paused = false;
+function frame(t) {
+  requestAnimationFrame(frame);
+  if (CFG.fps && t - lastDraw < 1000 / CFG.fps - 1) return;
+  lastDraw = t;
+  const dt = last ? Math.min(0.1, (t - last) / 1000) : 0.016;
+  last = t;
+  resize();
+  if (!paused) update(dt);
+  draw();
+}
+resize();
+for (let i = 0; i < 90; i++) update(1 / 30);                // pre-roll so the first frame is already raining
+requestAnimationFrame(frame);
+window.__rain = { CFG, get grid() { return { cols, rows, cellW, cellH, W, H }; } };
+
+// ---------- interaction ----------
+if (SAVER) {
+  document.body.classList.add('idle');
+  if (!PREVIEW && !STEAM) {
+    const exit = () => { try { window.chrome.webview.postMessage('exit'); } catch (e) {} };
+    let p0 = null;
+    addEventListener('mousemove', e => {
+      if (!p0) { p0 = [e.screenX, e.screenY]; return; }
+      if (Math.abs(e.screenX - p0[0]) + Math.abs(e.screenY - p0[1]) > 12) exit();
+    });
+    ['mousedown', 'keydown', 'wheel', 'touchstart'].forEach(ev => addEventListener(ev, exit));
+  }
+} else {
+  const hint = document.getElementById('hint');
+  let idleT;
+  const wake = () => {
+    document.body.classList.remove('idle'); hint.classList.add('show');
+    clearTimeout(idleT); idleT = setTimeout(() => { document.body.classList.add('idle'); hint.classList.remove('show'); }, 2500);
+  };
+  addEventListener('mousemove', wake); wake();
+  const fs = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {});
+  addEventListener('dblclick', fs);
+  addEventListener('keydown', e => {
+    if (e.key === 'f' || e.key === 'F') fs();
+    else if (e.key === ' ') { paused = !paused; e.preventDefault(); }
+    else if (e.key === '+' || e.key === '=') CFG.speed = Math.min(5, CFG.speed * 1.15);
+    else if (e.key === '-' || e.key === '_') CFG.speed = Math.max(0.1, CFG.speed / 1.15);
+    else if (e.key === 'b' || e.key === 'B') CFG.bloom = CFG.bloom > 0 ? 0 : 1;
+  });
+}
+})();
+</script>
+</body>
+</html>
