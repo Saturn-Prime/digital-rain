@@ -50,9 +50,9 @@ Uninstall: `rm -rf ~/.steam/root/config/uioverrides/screensavers/digital-rain`
 
 1. Open PowerShell and run:
    ```powershell
-   irm https://raw.githubusercontent.com/Saturn-Prime/digital-rain/main/steam/install-steam.ps1 | iex
+   irm https://raw.githubusercontent.com/Saturn-Prime/digital-rain/main/steam/install-steam-bigpicture.ps1 | iex
    ```
-   Or download **`digital-rain-steam.zip`**, extract it, and run `powershell -ExecutionPolicy Bypass -File install-steam.ps1`. It finds your Steam folder and installs to `<Steam>\config\uioverrides\screensavers\digital-rain`.
+   Or download **`digital-rain-steam.zip`**, extract it, and run `powershell -ExecutionPolicy Bypass -File install-steam-bigpicture.ps1`. It finds your Steam folder and installs to `<Steam>\config\uioverrides\screensavers\digital-rain`.
 2. In **Big Picture → Settings → Customization → Screensaver**, pick **digital-rain**. Restart Steam if it isn't listed.
 
 Uninstall: delete `<Steam>\config\uioverrides\screensavers\digital-rain`.

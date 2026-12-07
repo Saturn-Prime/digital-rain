@@ -1,7 +1,7 @@
 # Digital Rain - install as a Steam Big Picture screensaver on Windows (also Steam Deck running Windows).
 #
-#   From the release zip / a git checkout:   powershell -ExecutionPolicy Bypass -File install-steam.ps1
-#   One-liner:                               irm https://raw.githubusercontent.com/Saturn-Prime/digital-rain/main/steam/install-steam.ps1 | iex
+#   From the release zip / a git checkout:   powershell -ExecutionPolicy Bypass -File install-steam-bigpicture.ps1
+#   One-liner:                               irm https://raw.githubusercontent.com/Saturn-Prime/digital-rain/main/steam/install-steam-bigpicture.ps1 | iex
 #
 # Then: Big Picture > Settings > Customization > Screensaver > digital-rain  (restart Steam if it isn't listed).
 # Uninstall: delete <Steam>\config\uioverrides\screensavers\digital-rain

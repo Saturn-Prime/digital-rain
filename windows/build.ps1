@@ -64,7 +64,7 @@ Remove-Item $win -Recurse
 $st = "$dist\steam"; New-Item -ItemType Directory "$st\digital-rain" | Out-Null
 Copy-Item $page "$st\digital-rain\index.html"
 Copy-Item "$root\steam\settings.js" "$st\digital-rain\"
-Copy-Item "$root\steam\install-steam.ps1", "$root\steam\install-steamos.sh", "$root\LICENSE" $st
+Copy-Item "$root\steam\install-steam-bigpicture.ps1", "$root\steam\install-steamos.sh", "$root\LICENSE" $st
 New-Zip $st "$dist\digital-rain-steam.zip"
 Remove-Item $st -Recurse
 
